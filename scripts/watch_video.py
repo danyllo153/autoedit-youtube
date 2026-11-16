@@ -75,17 +75,27 @@ def video_id(url):
     return m.group(1) if m else re.sub(r"\W+", "_", url)[-24:]
 
 
-def download(url, pasta, altura, navegador):
-    cmd = yt_dlp_cmd() + ["--no-playlist", "--restrict-filenames", "--write-info-json",
-                          "--write-auto-subs", "--write-subs", "--sub-langs", "pt.*,en.*",
-                          "--convert-subs", "srt",
-                          "-f", f"bv*[height<={altura}]+ba/b[height<={altura}]",
-                          "--merge-output-format", "mp4",
-                          "-o", str(pasta / "video.%(ext)s")]
-    if navegador:
-        cmd += ["--cookies-from-browser", navegador]
-    r = run(cmd + [url], check=False)
+def download(url, pasta, altura, navegador, log=print):
+    legenda = ["--write-auto-subs", "--write-subs", "--sub-langs", "pt.*,en.*", "--convert-subs", "srt"]
+
+    def montar(com_legenda):
+        cmd = yt_dlp_cmd() + ["--no-playlist", "--restrict-filenames", "--write-info-json"]
+        if com_legenda:
+            cmd += legenda
+        cmd += ["-f", f"bv*[height<={altura}]+ba/b[height<={altura}]",
+                "--merge-output-format", "mp4",
+                "-o", str(pasta / "video.%(ext)s")]
+        if navegador:
+            cmd += ["--cookies-from-browser", navegador]
+        return cmd + [url]
+
+    r = run(montar(True), check=False)
     video = pasta / "video.mp4"
+    err = (r.stderr or "")
+    if (r.returncode != 0 or not video.exists()) and re.search(r"subtitle|429", err, re.I):
+        # a legenda do site é opcional (o Whisper transcreve); um 429 nela não deve derrubar o vídeo
+        log("  legenda do site indisponível (429/erro); baixando só o vídeo ...")
+        r = run(montar(False), check=False)
     if r.returncode != 0 or not video.exists():
         err = (r.stderr or "")[-800:]
         dica = ""
@@ -217,10 +227,13 @@ def gerar_dossie(fonte, out=None, frames=24, scene_threshold=0.25, altura=720, n
         pasta.mkdir(parents=True, exist_ok=True)
         log(f"[1/4] Baixando para {pasta} ...")
         try:
-            video = download(fonte, pasta, altura, navegador)
+            video = download(fonte, pasta, altura, navegador, log=log)
         except Falha:
             if not any(pasta.iterdir()):  # não deixa pasta vazia de download que falhou
-                pasta.rmdir()
+                try:
+                    pasta.rmdir()
+                except OSError:  # OneDrive pode estar sincronizando a pasta; não esconder o erro real
+                    pass
             raise
     else:
         video = Path(fonte)
